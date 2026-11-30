@@ -121,18 +121,41 @@ do
   -- Sync clipboard between OS and Neovim.
   -- Configure clipboard provider for WSL2
   if vim.fn.has('wsl') == 1 then
-    vim.g.clipboard = {
-      name = 'WslClipboard',
-      copy = {
-        ['+'] = 'clip.exe',
-        ['*'] = 'clip.exe',
-      },
-      paste = {
-        ['+'] = { 'powershell.exe', '-NoLogo', '-NoProfile', '-Command', '[Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))' },
-        ['*'] = { 'powershell.exe', '-NoLogo', '-NoProfile', '-Command', '[Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))' },
-      },
-      cache_enabled = 0,
-    }
+    local function resolve_exe(cmd, fallback)
+      local path = vim.fn.exepath(cmd)
+      if path ~= '' then
+        return path
+      end
+      if vim.fn.executable(fallback) == 1 then
+        return fallback
+      end
+      return nil
+    end
+
+    local clip_exe = resolve_exe('clip.exe', '/mnt/c/Windows/System32/clip.exe')
+    local powershell_exe = resolve_exe('powershell.exe', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe')
+
+    if clip_exe and powershell_exe then
+      local paste_cmd = {
+        powershell_exe,
+        '-NoLogo',
+        '-NoProfile',
+        '-Command',
+        '[Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))',
+      }
+      vim.g.clipboard = {
+        name = 'WslClipboard',
+        copy = {
+          ['+'] = clip_exe,
+          ['*'] = clip_exe,
+        },
+        paste = {
+          ['+'] = paste_cmd,
+          ['*'] = paste_cmd,
+        },
+        cache_enabled = 0,
+      }
+    end
   end
 
   --  Schedule the setting after `UiEnter` because it can increase startup-time.
