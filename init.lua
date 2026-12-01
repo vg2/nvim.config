@@ -112,6 +112,19 @@ do
   --  Experiment for yourself to see if you like it!
   vim.o.relativenumber = true
 
+  -- Use relative line numbers in Normal mode (useful for jumping with
+  -- counts like 5j), but switch to absolute line numbers while typing
+  -- in Insert mode.
+  local number_augroup = vim.api.nvim_create_augroup('kickstart-linenumber', { clear = true })
+  vim.api.nvim_create_autocmd('InsertEnter', {
+    group = number_augroup,
+    callback = function() vim.opt_local.relativenumber = false end,
+  })
+  vim.api.nvim_create_autocmd('InsertLeave', {
+    group = number_augroup,
+    callback = function() vim.opt_local.relativenumber = true end,
+  })
+
   -- Enable mouse mode, can be useful for resizing splits for example!
   vim.o.mouse = 'a'
 
