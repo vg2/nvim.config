@@ -9,6 +9,12 @@
 
 set -euo pipefail
 
+# Target runtimes (current LTS releases).
+#  Node.js 26 "Lithium" — Active LTS since 2026-10-28
+#  .NET 10            — LTS; easy-dotnet's Roslyn LSP requires the .NET 10 SDK
+NODE_MAJOR=26
+DOTNET_CHANNEL=10.0
+
 # ---------------------------------------------------------------------------
 # Colour helpers
 # ---------------------------------------------------------------------------
@@ -59,6 +65,20 @@ info "Detected OS: $OS"
 
 has_cmd() {
   command -v "$1" &>/dev/null
+}
+
+# Major version of the `node` on PATH, or 0 if absent.
+node_major() {
+  if has_cmd node; then
+    node --version | sed -E 's/^v([0-9]+).*/\1/'
+  else
+    echo 0
+  fi
+}
+
+# True if a .NET SDK on the $DOTNET_CHANNEL band (e.g. 10.0.x) is installed.
+has_dotnet_sdk() {
+  has_cmd dotnet && dotnet --list-sdks 2>/dev/null | grep -q "^${DOTNET_CHANNEL%.0}\."
 }
 
 pkg_is_installed() {
@@ -197,36 +217,73 @@ install_base_packages() {
 install_node() {
   info "=== Step 2: Node.js & npm ==="
 
-  if has_cmd node && has_cmd npm; then
+  local nvm_sh="${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+
+  # nvm-managed Node shadows any system Node on PATH, so upgrade it via nvm.
+  # nvm.sh is not `set -u` safe, so relax it while nvm runs.
+  if [[ -s "$nvm_sh" ]]; then
+    set +u
+    # shellcheck source=/dev/null
+    . "$nvm_sh"
+    if [[ "$(node_major)" -ge "$NODE_MAJOR" ]]; then
+      set -u
+      ok "Node.js ($(node --version)) and npm ($(npm --version)) already installed (nvm)"
+      return
+    fi
+    info "Installing Node.js ${NODE_MAJOR} LTS via nvm..."
+    nvm install "$NODE_MAJOR"
+    nvm alias default "$NODE_MAJOR"
+    nvm use "$NODE_MAJOR"
+    set -u
+    ok "Node.js $(node --version) and npm $(npm --version) installed (nvm default)"
+    return
+  fi
+
+  if [[ "$(node_major)" -ge "$NODE_MAJOR" ]] && has_cmd npm; then
     ok "Node.js ($(node --version)) and npm ($(npm --version)) already installed"
     return
   fi
 
+  if has_cmd node; then
+    info "Found Node.js $(node --version); upgrading to ${NODE_MAJOR}.x LTS"
+  fi
+
   case "$OS" in
     debian)
-      info "Installing Node.js 20.x via NodeSource..."
-      if [[ ! -f /etc/apt/sources.list.d/nodesource.list ]]; then
-        curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-      fi
+      # Re-run the setup script unconditionally: it repoints an existing
+      # NodeSource repo from an older major to ${NODE_MAJOR}.x.
+      info "Installing Node.js ${NODE_MAJOR}.x via NodeSource..."
+      curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | sudo -E bash -
       sudo apt-get install -y -qq nodejs
       ;;
 
     fedora)
-      info "Installing Node.js 20.x via NodeSource..."
-      curl -fsSL https://rpm.nodesource.com/setup_20.x | sudo bash -
+      info "Installing Node.js ${NODE_MAJOR}.x via NodeSource..."
+      curl -fsSL "https://rpm.nodesource.com/setup_${NODE_MAJOR}.x" | sudo bash -
       sudo dnf install -y nodejs
       ;;
 
     arch)
+      # Arch's `nodejs` tracks the newest major; the version check below
+      # catches it falling outside the expected LTS line.
       info "Installing Node.js via pacman..."
       sudo pacman -S --noconfirm --needed nodejs npm
       ;;
 
     macos)
+      # `node` is the newest major; use the versioned keg (node@${NODE_MAJOR})
+      # once a newer major replaces it.
       info "Installing Node.js via Homebrew..."
       brew install node
       ;;
   esac
+
+  hash -r
+  if [[ "$(node_major)" -lt "$NODE_MAJOR" ]]; then
+    warn "Node.js on PATH is $(node --version 2>/dev/null || echo 'missing'); expected ${NODE_MAJOR}.x."
+    warn "Check for an older node earlier in PATH (e.g. nvm, fnm, volta, asdf)."
+    return
+  fi
 
   ok "Node.js $(node --version) and npm $(npm --version) installed"
 }
@@ -238,38 +295,63 @@ install_node() {
 install_dotnet_sdk() {
   info "=== Step 3: .NET SDK ==="
 
-  if has_cmd dotnet; then
-    ok ".NET SDK already installed: $(dotnet --version)"
+  if has_dotnet_sdk; then
+    ok ".NET SDK ${DOTNET_CHANNEL} already installed: $(dotnet --list-sdks | grep "^${DOTNET_CHANNEL%.0}\." | tail -1)"
     return
   fi
 
+  if has_cmd dotnet; then
+    info "Found .NET SDK(s) without ${DOTNET_CHANNEL}: $(dotnet --list-sdks | cut -d' ' -f1 | tr '\n' ' ')"
+  fi
+
+  local pkg="dotnet-sdk-${DOTNET_CHANNEL}"
+
   case "$OS" in
     debian)
-      info "Installing .NET SDK 8.0 via Microsoft package repository..."
-      wget -q https://packages.microsoft.com/config/ubuntu/$(lsb_release -rs)/packages-microsoft-prod.deb -O /tmp/packages-microsoft-prod.deb
-      sudo dpkg -i /tmp/packages-microsoft-prod.deb
-      rm -f /tmp/packages-microsoft-prod.deb
-      sudo apt-get update -qq
-      sudo apt-get install -y -qq dotnet-sdk-8.0
+      # Ubuntu 24.04+ (and derivatives such as Mint 22) ship .NET in the main
+      # archive. Older Ubuntu releases get it from the dotnet/backports PPA,
+      # and Debian proper from the Microsoft package repository.
+      if ! apt-cache show "$pkg" &>/dev/null; then
+        # shellcheck source=/dev/null
+        . /etc/os-release
+        if [[ "${ID:-}" == "ubuntu" || "${ID_LIKE:-}" == *ubuntu* ]]; then
+          info "Adding dotnet/backports PPA for $pkg..."
+          sudo add-apt-repository ppa:dotnet/backports -y
+        else
+          info "Adding Microsoft package repository for Debian ${VERSION_ID:-}..."
+          wget -q "https://packages.microsoft.com/config/debian/${VERSION_ID}/packages-microsoft-prod.deb" -O /tmp/packages-microsoft-prod.deb
+          sudo dpkg -i /tmp/packages-microsoft-prod.deb
+          rm -f /tmp/packages-microsoft-prod.deb
+        fi
+        sudo apt-get update -qq
+      fi
+      info "Installing .NET SDK ${DOTNET_CHANNEL} via apt..."
+      sudo apt-get install -y -qq "$pkg"
       ;;
 
     fedora)
-      info "Installing .NET SDK 8.0 via Microsoft repository..."
-      sudo dnf install -y dotnet-sdk-8.0
+      info "Installing .NET SDK ${DOTNET_CHANNEL} via dnf..."
+      sudo dnf install -y "$pkg"
       ;;
 
     arch)
-      info "Installing .NET SDK via pacman..."
-      sudo pacman -S --noconfirm --needed dotnet-sdk
+      info "Installing .NET SDK ${DOTNET_CHANNEL} via pacman..."
+      sudo pacman -S --noconfirm --needed "$pkg"
       ;;
 
     macos)
-      info "Installing .NET SDK via Homebrew..."
-      brew install --cask dotnet-sdk
+      info "Installing .NET SDK ${DOTNET_CHANNEL} via Homebrew..."
+      brew install --cask "dotnet-sdk@${DOTNET_CHANNEL%.0}"
       ;;
   esac
 
-  ok ".NET SDK $(dotnet --version) installed"
+  hash -r
+  if ! has_dotnet_sdk; then
+    warn ".NET SDK ${DOTNET_CHANNEL} not found after install; check 'dotnet --list-sdks'."
+    return
+  fi
+
+  ok ".NET SDK ${DOTNET_CHANNEL} installed: $(dotnet --list-sdks | grep "^${DOTNET_CHANNEL%.0}\." | tail -1)"
 }
 
 # ---------------------------------------------------------------------------
@@ -289,8 +371,15 @@ install_dotnet_tools() {
     local tool=${tools[$i]}
     local name=${tool_names[$i]}
 
+    # Update tools that are already present so they target the current SDK
+    # (e.g. after moving to .NET ${DOTNET_CHANNEL}).
     if has_cmd "$name"; then
-      ok "$name already installed"
+      info "Updating $name..."
+      if [[ "$name" == "roslyn-language-server" ]]; then
+        dotnet tool update -g "$tool" --prerelease || warn "Failed to update $name"
+      else
+        dotnet tool update -g "$tool" || warn "Failed to update $name"
+      fi
       continue
     fi
 

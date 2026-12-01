@@ -117,7 +117,7 @@ commands, Entity Framework helpers, and more.
 
 > These are **in addition** to the base prerequisites listed below.
 
-- [.NET SDK](https://dotnet.microsoft.com/download) (8.0+ recommended)
+- [.NET SDK 10.0 (LTS)](https://dotnet.microsoft.com/download/dotnet/10.0) — required; easy-dotnet's Roslyn LSP needs the .NET 10 SDK
 - `EasyDotnet` global tool (required server for advanced features):
   ```bash
   dotnet tool install -g EasyDotnet
@@ -176,10 +176,10 @@ Full command list: run `:Dotnet` inside Neovim.
 - `fd-find` (Telescope dependency)
 - A C compiler (`gcc` / `clang`) for Treesitter parsers
 - Clipboard tool (`xclip` / `xsel` / `win32yank` depending on platform)
-- Node.js & npm (required for web-dev LSPs/formatters/linters and optional Razor support)
+- Node.js 26 LTS & npm (required for web-dev LSPs/formatters/linters and optional Razor support)
 - `bm` — Beautiful Mermaid CLI (npm global `beautiful-mermaid-cli`, renders mermaid diagrams)
 - `tree-sitter` CLI (for some Treesitter parsers)
-- .NET SDK 8.0+ (for `easy-dotnet.nvim`)
+- .NET SDK 10.0 LTS (for `easy-dotnet.nvim`; Roslyn LSP requires it)
 - `EasyDotnet` global .NET tool (for `easy-dotnet.nvim` server)
 
 > **Tip:** A convenience script `install-prereqs.sh` is included in this repo. Run it to
@@ -384,8 +384,8 @@ A `install-prereqs.sh` script is provided at the repo root to automate installat
 
 What it installs:
 - Neovim (latest stable), git, make, unzip, gcc, ripgrep, fd-find, tree-sitter-cli, xclip
-- Node.js & npm (via NodeSource on Debian/Ubuntu/Fedora, or Homebrew on macOS)
-- .NET SDK 8.0
+- Node.js 26 LTS & npm (via NodeSource on Debian/Ubuntu/Fedora, pacman on Arch, Homebrew on macOS; upgrades via nvm if `~/.nvm` exists)
+- .NET SDK 10.0 LTS (Ubuntu archive or `dotnet/backports` PPA, Microsoft repo on Debian, `dotnet-sdk@10` cask on macOS)
 - .NET global tools: `EasyDotnet`, `roslyn-language-server`, `dotnet-ef`
 - npm global packages: `vscode-langservers-extracted`, `beautiful-mermaid-cli` (provides `bm`)
 
@@ -395,7 +395,9 @@ chmod +x install-prereqs.sh
 ./install-prereqs.sh
 ```
 
-> The script is idempotent — safe to re-run; it skips already-installed items.
+> The script is idempotent — safe to re-run. It skips items already at the target version,
+> upgrades Node.js / .NET when an older major is found, and runs `dotnet tool update` on
+> already-installed .NET global tools so they track the current SDK.
 
 ### Install Recipes
 

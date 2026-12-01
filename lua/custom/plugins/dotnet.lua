@@ -5,6 +5,7 @@
 --
 -- Requirements:
 --  * Neovim 0.11+ built with LuaJIT (already satisfied)
+--  * .NET SDK 10.0 (LTS) — the Roslyn LSP refuses to start without it
 --  * EasyDotnet global tool: `dotnet tool install -g EasyDotnet`
 --  * telescope.nvim (already installed in init.lua SECTION 5)
 --
