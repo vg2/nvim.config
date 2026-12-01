@@ -132,10 +132,51 @@ do
   vim.o.showmode = false
 
   -- Sync clipboard between OS and Neovim.
+  -- Configure clipboard provider for WSL2
+  if vim.fn.has('wsl') == 1 then
+    local function resolve_exe(cmd, fallback)
+      local path = vim.fn.exepath(cmd)
+      if path ~= '' then
+        return path
+      end
+      if vim.fn.executable(fallback) == 1 then
+        return fallback
+      end
+      return nil
+    end
+
+    local clip_exe = resolve_exe('clip.exe', '/mnt/c/Windows/System32/clip.exe')
+    local powershell_exe = resolve_exe('powershell.exe', '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe')
+
+    if clip_exe and powershell_exe then
+      local paste_cmd = {
+        powershell_exe,
+        '-NoLogo',
+        '-NoProfile',
+        '-Command',
+        '[Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))',
+      }
+      vim.g.clipboard = {
+        name = 'WslClipboard',
+        copy = {
+          ['+'] = clip_exe,
+          ['*'] = clip_exe,
+        },
+        paste = {
+          ['+'] = paste_cmd,
+          ['*'] = paste_cmd,
+        },
+        cache_enabled = 0,
+      }
+    end
+  end
+
   --  Schedule the setting after `UiEnter` because it can increase startup-time.
   --  Remove this option if you want your OS clipboard to remain independent.
   --  See `:help 'clipboard'`
-  vim.schedule(function() vim.o.clipboard = 'unnamedplus' end)
+  vim.schedule(function()
+    vim.o.clipboard = 'unnamedplus'
+  end)
 
   -- Enable break indent
   vim.o.breakindent = true
@@ -263,11 +304,13 @@ do
 
   -- Highlight when yanking (copying) text
   --  Try it with `yap` in normal mode
-  --  See `:help vim.hl.on_yank()`
+  --  See `:help vim.hl.hl_op()`
   vim.api.nvim_create_autocmd('TextYankPost', {
     desc = 'Highlight when yanking (copying) text',
     group = vim.api.nvim_create_augroup('kickstart-highlight-yank', { clear = true }),
-    callback = function() vim.hl.on_yank() end,
+    callback = function()
+      (vim.hl.hl_op or vim.hl.on_yank)()
+    end,
   })
 end
 
@@ -408,10 +451,19 @@ do
     },
   }
 
-  -- Load the colorscheme here.
-  -- Like many other themes, this one has different styles, and you could load
-  -- any other, such as 'tokyonight-storm', 'tokyonight-moon', or 'tokyonight-day'.
-  vim.cmd.colorscheme 'tokyonight-night'
+  -- Light theme used by the toggler (see lua/custom/theme.lua).
+  vim.pack.add { { src = gh 'catppuccin/nvim', name = 'catppuccin' } }
+  ---@diagnostic disable-next-line: missing-fields
+  require('catppuccin').setup {
+    styles = {
+      comments = {}, -- Disable italics in comments
+    },
+  }
+
+  -- Load the colorscheme. The theme now follows the terminal's light/dark mode
+  -- automatically (see `lua/custom/theme.lua`). Use `:ToggleTheme` or <leader>tt to
+  -- override it manually for the rest of the session.
+  require('custom.theme').setup()
 
   -- Highlight todo, notes, etc in comments
   vim.pack.add { gh 'folke/todo-comments.nvim' }
@@ -713,7 +765,7 @@ do
     -- clangd = {},
     -- gopls = {},
     -- pyright = {},
-    -- rust_analyzer = {},
+    -- rust_analyzer: managed by rustaceanvim (lua/custom/plugins/rust.lua), do not enable here
     --
     -- Some languages (like typescript) have entire language plugins that can be useful:
     --    https://github.com/pmizio/typescript-tools.nvim
@@ -780,6 +832,7 @@ do
   -- You can press `g?` for help in this menu.
   local ensure_installed = vim.tbl_keys(servers or {})
   vim.list_extend(ensure_installed, require('custom.webdev').tools)
+  vim.list_extend(ensure_installed, require('custom.plugins.rust').tools)
 
   require('mason-tool-installer').setup { ensure_installed = ensure_installed }
 
@@ -923,7 +976,7 @@ do
   vim.pack.add { { src = gh 'nvim-treesitter/nvim-treesitter', version = 'main' } }
 
   -- Ensure basic parsers are installed
-  local parsers = { 'bash', 'c', 'c_sharp', 'diff', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'vim', 'vimdoc' }
+  local parsers = { 'bash', 'c', 'c_sharp', 'diff', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'rust', 'toml', 'vim', 'vimdoc' }
   require('nvim-treesitter').install(parsers)
 
   ---@param buf integer
